@@ -485,7 +485,9 @@
     </svg>
   </div>
 
-  <script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database-compat.js"></script>
+<script>
     /* ================================================================
        УЧАСТНИКИ И ИХ PIN-КОДЫ
        Хотите свои коды — просто поменяйте числа в поле pin.
@@ -734,6 +736,48 @@
     }
     function savePhotos() { localStorage.setItem(PHOTOS_KEY, JSON.stringify(PHOTOS)); }
 
+    /* ============ Общая база (Firebase Realtime Database) ============ */
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyOK_8teCUVTCrLIwO1t8yJFQ4NEKC0zj5Q",
+      authDomain: "alterego-6aa04.firebaseapp.com",
+      databaseURL: "https://alterego-6aa04-default-rtdb.europe-west1.firebasedatabase.app",
+      projectId: "alterego-6aa04",
+      storageBucket: "alterego-6aa04.appspot.com",
+      messagingSenderId: "621242332419",
+      appId: "1:621242332419:web:20cdae9e521efbd55e6536"
+    };
+    let CLOUD_ON = false, cloudReady = false, cloudRoot = null;
+    function cloudPut(path, value) {
+      if (!CLOUD_ON || !cloudRoot) return;
+      try { cloudRoot.child(path).set(value === undefined ? null : value); } catch (e) {}
+    }
+    try {
+      if (window.firebase && typeof firebase.initializeApp === 'function') {
+        firebase.initializeApp(FIREBASE_CONFIG);
+        cloudRoot = firebase.database().ref('nydraw');
+        CLOUD_ON = true;
+        cloudRoot.on('value', function(snap) {
+          const v = snap.val();
+          if (!cloudReady) {
+            cloudReady = true;
+            if (!v) {
+              const hasLocal = Object.keys(state.results).length > 0 || Object.keys(state.letters).length > 0 || !!state.santa;
+              if (hasLocal) cloudRoot.set({ results: state.results, santa: state.santa, letters: state.letters, photos: PHOTOS });
+              return;
+            }
+          }
+          if (!v) return; // база пуста — ничего не применяем
+          state.results = (v.results && typeof v.results === 'object') ? v.results : {};
+          state.santa = (v.santa && typeof v.santa === 'object') ? v.santa : null;
+          state.letters = (v.letters && typeof v.letters === 'object') ? v.letters : {};
+          if (v.photos && typeof v.photos === 'object') { PHOTOS = Object.assign({}, PHOTOS, v.photos); savePhotos(); }
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          try { buildList(); } catch (e) {}
+          try { refreshAllVisuals(); } catch (e) {}
+        }, function(err) { console.warn('Cloud sync off:', err && err.message); });
+      }
+    } catch (e) { console.warn('Cloud init error', e); }
+
     function hasSpun(id) { return !!state.results[id]; }
 
     function allLettersSent() { return PARTICIPANTS.every(p => !!state.letters[p.id]); }
@@ -910,6 +954,7 @@
       }
       state.letters[current.id] = { text: text, sentAt: new Date().toISOString() };
       save();
+      cloudPut('letters/' + current.id, state.letters[current.id]);
       buildList();
       if (allLettersSent()) enterWheel(); else enterWaiting();
     });
@@ -1087,6 +1132,7 @@
             createdAt: new Date().toISOString()
           };
           save();
+          cloudPut('results/' + current.id, state.results[current.id]);
 
           spinBtn.textContent = '✅ Выпал персонаж';
           document.getElementById('wishesBtn').style.display = 'none';
@@ -1112,6 +1158,7 @@
     document.getElementById('saveWishBtn').addEventListener('click', () => {
       state.results[current.id].wishes = document.getElementById('wishText').value.trim();
       save();
+      cloudPut('results/' + current.id, state.results[current.id]);
       document.getElementById('wishMsg').textContent = 'Пожелания сохранены ✔';
       setTimeout(() => { enterSanta(); }, 700);
     });
@@ -1169,6 +1216,7 @@
       reader.onload = () => {
         PHOTOS[input.dataset.ch] = reader.result;
         savePhotos();
+        cloudPut('photos/' + input.dataset.ch, reader.result);
         refreshAllVisuals();
       };
       reader.readAsDataURL(input.files[0]);
@@ -1179,6 +1227,7 @@
       if (!btn) return;
       delete PHOTOS[btn.dataset.reset];
       savePhotos();
+      cloudPut('photos/' + btn.dataset.reset, null);
       refreshAllVisuals();
     });
 
@@ -1243,6 +1292,7 @@
       state.santa = null;
       state.letters = {};
       save();
+      cloudPut('/', { results: {}, santa: null, letters: {}, photos: PHOTOS });
       buildList();
       renderResults();
       showScreen('screenList');
@@ -1312,6 +1362,7 @@
       ids.forEach((id, i) => { pairs[id] = recv[i]; });
       state.santa = { drawn: true, pairs: pairs };
       save();
+      cloudPut('santa', state.santa);
       document.getElementById('santaStatus').textContent = 'Пары разыграны 🎉 Держи имя получателя в секрете 🤫';
       document.getElementById('santaDrawBtn').style.display = 'none';
       document.getElementById('santaWhoBtn').style.display = 'inline-block';
